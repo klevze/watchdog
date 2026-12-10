@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Ignore patterns now apply at any depth and to directory contents. Previously files such as `.git/config`, nested `.env` or `node_modules/**` could be uploaded.
+- The task queue no longer stalls after a few files when more are waiting than `concurrency` allows.
+- A trailing slash in `server.remoteBaseDir` no longer causes every operation to be refused.
+- `--dry-run` no longer connects to the server or writes to it.
+
+### Changed
+
+- Ignore patterns follow `.gitignore` conventions: a pattern without a slash (for example `*.log`) matches at any depth.
+- Tests are now part of the repository; CI runs on Node 20, 22 and 24.
+
 ## [1.0.0] - 2025-08-21
 
 ### Added
@@ -22,6 +36,3 @@ All notable changes to this project are documented in this file.
 - If you previously invoked `watch-uploader`, update automation to call `watchdog` instead.
 - For CI, prefer `WATCHDOG_PASSWORD` or `WATCHDOG_PRIVATE_KEY` to avoid committing secrets in config.
 
----
-
-_Unreleased changes go above._

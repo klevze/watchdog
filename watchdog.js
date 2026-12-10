@@ -8,8 +8,9 @@ import SFTPClient from "ssh2-sftp-client";
 import createTransport from './lib/transports/index.js';
 import minimist from "minimist";
 import chalk from "chalk";
-import { minimatch } from "minimatch";
-import { toRel, normalizeRemote, isSafeRemotePath as safeRemote } from './lib/paths.js';
+import { toRel, normalizeBase, normalizeRemote, isSafeRemotePath as safeRemote } from './lib/paths.js';
+import { createIgnore } from './lib/ignore.js';
+import { createQueue } from './lib/queue.js';
 
 
 const args = minimist(process.argv.slice(2));
@@ -40,7 +41,7 @@ Usage: watchdog --config path/to/config.json [options]
 
 Options:
   --config           Path to config file (default: watchdog.config.json)
-  --dry-run          Do not modify remote, only log intended actions
+  --dry-run          Do not connect to the server, only log intended actions
   --concurrency N    Number of parallel uploads (default from config)
   --verbose          Enable debug logging
   --silent           Errors only (overrides log level)
@@ -160,7 +161,7 @@ if (server.privateKey) {
     console.warn(`[WARN] Failed to use WATCHDOG_PRIVATE_KEY: ${e.message}`);
   }
 }
-const remoteBase = server.remoteBaseDir.replace(/\\/g, "/"); // ensure POSIX
+const remoteBase = normalizeBase(server.remoteBaseDir); // POSIX, no trailing slash
 
 // ---- transport selection (SFTP default) ----
 let transport = null; // will hold adapter with unified methods: connect, fastPut, delete, mkdir, rmdir, list, put, end
@@ -332,18 +333,13 @@ async function deleteRemoteDir(localAbs) {
   }
 }
 
-// Precompiled ignore patterns for faster checks
-const ignoreMatchers = ignore.map(g => ({ g, test: (p) => minimatch(p, g, { dot: true }) }));
-function shouldIgnore(p) {
-  const r = rel(p);
-  return ignoreMatchers.some(m => m.test(r));
-}
+const isIgnored = createIgnore(ignore);
+function shouldIgnore(p, isDirectory) { return isIgnored(rel(p), isDirectory); }
 
 // ---- simple task queue with concurrency & debounce ----
 const pending = new Map(); // key: absPath -> {type}
 let flushTimer = null;
-let active = 0;
-const queue = [];
+const queue = createQueue(worker, concurrency);
 
 // stats collection
 const stats = {
@@ -357,7 +353,7 @@ const stats = {
 };
 
 function enqueue(absPath, type) {
-  if (shouldIgnore(absPath)) return;
+  if (shouldIgnore(absPath, type === "addDir" || type === "unlinkDir")) return;
   // coalesce: if we get delete after add, keep the latest event
   pending.set(absPath, type);
   scheduleFlush();
@@ -370,7 +366,7 @@ function scheduleFlush() {
 
 async function worker(task) {
   try {
-    await ensureConnected();
+    if (!dryRun) await ensureConnected();
     switch (task.type) {
       case "add":
       case "change":
@@ -405,25 +401,8 @@ async function worker(task) {
 async function flush() {
   const items = Array.from(pending.entries()).map(([p, type]) => ({ path: p, type }));
   pending.clear();
-  // simple round-robin with concurrency limit
-  for (const it of items) {
-    queue.push(it);
-  }
-  log("debug", `Queue length: ${queue.length} active: ${active}`);
-  while (active < concurrency && queue.length) {
-    const task = queue.shift();
-    active++;
-    worker(task).finally(() => {
-      active--;
-      if (queue.length) {
-        const next = queue.shift();
-        active++;
-        worker(next).finally(() => {
-          active--;
-        });
-      }
-    });
-  }
+  queue.push(...items);
+  log("debug", `Queue length: ${queue.size} active: ${queue.active}`);
 }
 
 // ---- initial sync (optional) ----
@@ -434,14 +413,11 @@ async function doInitialSync() {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     for (const e of entries) {
       const abs = path.join(dir, e.name);
-      if (ignore.some((g) => minimatch(rel(abs), g, { dot: true }))) continue;
+      if (shouldIgnore(abs, e.isDirectory())) continue;
       if (e.isDirectory()) walk(abs);
       else if (e.isFile()) enqueue(abs, "change");
     }
   };
-  // lazy import minimatch only here
-  const { minimatch } = await import("minimatch");
-  global.minimatch = minimatch;
   walk(sourceDir);
   scheduleFlush();
 }
@@ -463,7 +439,7 @@ async function doInitialSync() {
   }
   const absSource = path.resolve(sourceDir);
   if (dryRun) {
-    console.log(chalk.yellowBright("[DRY RUN MODE] No files will be uploaded, deleted, or changed on the remote server."));
+    console.log(chalk.yellowBright("[DRY RUN MODE] Not connecting to the server; only logging what would happen."));
   }
 
   // Test hook: allow integration tests to trigger a single delete operation
@@ -484,7 +460,7 @@ async function doInitialSync() {
   }
 
   // --- SFTP connection and permission check ---
-  try {
+  if (!dryRun) try {
     const t = await ensureConnected();
     // Check remote base for existence and write permission where supported
     try { await t.list(remoteBase); } catch (e) { /* ignore */ }
@@ -502,7 +478,7 @@ async function doInitialSync() {
     process.exit(1);
   }
   const watcher = chokidar.watch(absSource, {
-    ignored: ignore,
+    ignored: (p, stats) => shouldIgnore(p, stats?.isDirectory()),
     persistent: true,
     ignoreInitial: !initialSync,
     awaitWriteFinish: {
@@ -525,7 +501,6 @@ async function doInitialSync() {
   console.log(chalk.whiteBright(`Concurrency: ${concurrency}`));
   if (maxFileSizeBytes) console.log(chalk.whiteBright(`Max file size: ${maxFileSizeBytes} bytes`));
   if (initialSync) {
-    await ensureConnected();
     await doInitialSync();
   }
 
@@ -533,7 +508,7 @@ async function doInitialSync() {
   let monitorInterval = null;
   if (effectiveLevel >= LEVELS.debug) {
     monitorInterval = setInterval(() => {
-      log('debug', `monitor queue=${queue.length} active=${active} pending=${pending.size}`);
+      log('debug', `monitor queue=${queue.size} active=${queue.active} pending=${pending.size}`);
     }, 5000);
   }
   
