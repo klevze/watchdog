@@ -7,7 +7,7 @@
   "watchdog": "./watchdog.js"
   },
   "scripts": {
-    "test": "mocha test/**/*.test.js"
+    "test": "mocha \"test/**/*.test.js\""
   },
   "files": [
     "watchdog.js",

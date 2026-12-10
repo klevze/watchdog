@@ -6,7 +6,7 @@ A cross-platform file watcher and uploader (SFTP by default) for automated deplo
 
 - Watches local files and folders for changes
 - Uploads changes to remote targets via multiple transports (SFTP, S3, Azure Blob, Google Cloud Storage, FTPS/FTP, WebDAV, tus)
-- Supports ignore patterns (minimatch syntax)
+- Supports ignore patterns (minimatch syntax, `.gitignore`-style matching)
 - Dry-run mode for safe testing
 - Configurable concurrency, debounce, and file size limits
 - Initial sync option
@@ -19,9 +19,8 @@ A cross-platform file watcher and uploader (SFTP by default) for automated deplo
 
 ### Prerequisites
 
-- Node.js v16 or newer (<https://nodejs.org/>)
+- Node.js v20 or newer (<https://nodejs.org/>)
 - SSH/SFTP access to your remote server (default)
-- For S3 transport, Node.js v18+ is required by AWS SDK v3
 
 ### Windows
 
@@ -58,6 +57,19 @@ npm install
 watchdog --config .\watchdog.config.json
 ```
 
+## Ignore patterns
+
+Patterns are matched against paths relative to `sourceDir`. An ignored directory ignores everything inside it.
+
+| Pattern | Ignores |
+|---------|---------|
+| `node_modules`, `.env` | that name at any depth |
+| `vendor/` | directories named `vendor` at any depth |
+| `public/files`, `/old` | only that path under `sourceDir` |
+| `**/*.log`, `*.log` | matching files at any depth |
+
+Negated patterns (`!name`) are not supported.
+
 ## Transports
 
 - Default: SFTP (ssh2-sftp-client) — requires server host/username and either privateKey or password
@@ -86,7 +98,7 @@ These are required only when the corresponding `server.type` is selected.
 
 ### Adapter limitations
 
-- S3: directory create/remove are no-ops; delete maps to DeleteObject; requires Node 18+
+- S3: directory create/remove are no-ops; delete maps to DeleteObject
 - Azure: directory create/remove are no-ops; delete is best-effort deleteIfExists; credentials via connection string, account key, or SAS
 - GCS: directory create/remove are no-ops; delete uses file.delete(); auth via key file, inline credentials, or ADC
 - FTPS: delete/rmdir best-effort via basic-ftp
@@ -161,7 +173,7 @@ Options:
 | Option | Description | Notes |
 |-------|-------------|-------|
 | `--config <path>` | Path to config file | Default: `watchdog.config.json` |
-| `--dry-run` | Do not modify remote, only log actions | Safe for testing |
+| `--dry-run` | Do not connect to the server, only log actions | Does not verify credentials |
 | `--concurrency <n>` | Parallel uploads/delete workers | Overrides config `concurrency` |
 | `--auth key\|password` | Force SFTP auth mode | Overrides config; supports env fallbacks |
 | `--verbose` | Enable debug logging | Forces debug level |
@@ -193,16 +205,16 @@ Environment variables are useful for CI and avoid committing secrets to the repo
 
 ## Testing
 
-Install dev dependencies and run tests:
+Install dependencies and run tests (they use a fake SFTP client, so no server is needed):
 
 ```bash
-npm install --save-dev mocha chai
+npm install
 npm test
 ```
 
 ## Troubleshooting
 
-- Use `--dry-run` to verify actions without modifying the remote
+- Use `--dry-run` to see which files would be uploaded or deleted; it does not connect, so it cannot check credentials
 - Check SSH key permissions and remote directory ownership
 - Reduce `concurrency` or increase `debounceMs` if uploads fail under load
 - If SFTP permission test fails at startup, verify credentials and `remoteBaseDir`
