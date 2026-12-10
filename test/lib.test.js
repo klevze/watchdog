@@ -32,6 +32,13 @@ describe('createIgnore', () => {
     expect(isIgnored('x/y/a.tmp')).to.equal(true);
   });
 
+  it('keeps backslash escapes in patterns', () => {
+    const escaped = createIgnore(['data\\[1\\].json']);
+    expect(escaped('data[1].json')).to.equal(true);
+    expect(escaped('x/data[1].json')).to.equal(true);
+    expect(escaped('data1.json')).to.equal(false);
+  });
+
   it('never ignores the source directory or paths outside it', () => {
     const all = createIgnore(['**', '.*']);
     expect(all('')).to.equal(false);
@@ -52,7 +59,7 @@ describe('createQueue', () => {
         done.push(n);
         if (done.length === 25) resolve();
       }, 3);
-      queue.push(...Array.from({ length: 25 }, (_, i) => i));
+      for (let i = 0; i < 25; i++) queue.push(i);
     });
     expect(done).to.have.length(25);
     expect(peak).to.equal(3);

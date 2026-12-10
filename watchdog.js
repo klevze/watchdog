@@ -401,7 +401,7 @@ async function worker(task) {
 async function flush() {
   const items = Array.from(pending.entries()).map(([p, type]) => ({ path: p, type }));
   pending.clear();
-  queue.push(...items);
+  for (const item of items) queue.push(item);
   log("debug", `Queue length: ${queue.size} active: ${queue.active}`);
 }
 
