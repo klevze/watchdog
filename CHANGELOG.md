@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 - The task queue no longer stalls after a few files when more are waiting than `concurrency` allows.
 - A trailing slash in `server.remoteBaseDir` no longer causes every operation to be refused.
 - `--dry-run` no longer connects to the server or writes to it.
+- FTP/FTPS: a relative `remoteBaseDir` is resolved against the login directory instead of drifting with the working directory.
 
 ### Changed
 
